@@ -10,6 +10,14 @@ reverse-engineering the FitPro app, and using a bit of vendor SDK code — not a
 fork of anything. See [DOCUMENTATION.md](DOCUMENTATION.md) for exactly how each
 protocol was recovered and what's confirmed vs. best-effort.
 
+## What's new in 0.2.1
+
+- **Intuitive guided GUI** (`openwearota gui` / `openwearota-gui`) built on
+  tkinter: a four-step Flash Watch workflow with numbered cards, reactive
+  buttons/badges, sidebar navigation, shared device pickers, Quick Guide,
+  collapsible activity log, UART transcript, hierarchical GATT inspector,
+  offline firmware tools, friendly settings and dark/light themes.
+
 ## What's new in 0.2.0
 
 - **Graphical GUI mode** (`openwearota gui` / `openwearota-gui`) built on
@@ -102,9 +110,14 @@ openwearota gui
 openwearota-gui
 ```
 
-Tabs: **Flash**, **UART**, **Inspector**, **Firmware**, **Settings** — with a
-shared activity log, progress bar and platform diagnostics. Works on
-Linux/macOS/Windows desktops.
+The window is organised around a guided **Flash Watch** page with four numbered
+steps (Find → Connect & Identify → Choose Firmware → Flash). Buttons unlock as
+each step becomes valid, the Flash button only turns on when the watch and
+firmware are both ready, and status badges explain what is missing. A sidebar
+switches between **Flash Watch**, **UART Terminal**, **Device Inspector**,
+**Firmware Tools** and **Settings**; **Quick Guide** explains the workflow and
+the collapsible **Activity Log** auto-opens when an error occurs. Works on
+Linux/macOS/Windows desktops with dark or light themes.
 
 ### Scripting / direct commands
 

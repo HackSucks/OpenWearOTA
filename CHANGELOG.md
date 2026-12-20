@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.1 — Intuitive GUI redesign
+
+### Changed
+- Rebuilt the GUI around a guided four-step **Flash Watch** workflow:
+  1. Find your watch (scan, device list, inline timeout/filter)
+  2. Connect & identify (chipset, mode, model ID, SDK hint, support badge)
+  3. Choose firmware (offline validation, model-match warnings, prebuilt picker)
+  4. Flash (handover option, progress bar, readiness hint, result banner)
+- Added a left navigation sidebar (Flash Watch, UART Terminal, Device Inspector,
+  Firmware Tools, Settings), a Quick Guide dialog and a collapsible Activity Log
+  that auto-opens on errors and stays out of the way otherwise.
+- Reactive UI: buttons enable/disable automatically based on scan/connection/
+  firmware validity/busy state, with clear step badges (Waiting, Identified,
+  Valid, Ready, Locked, Handover needed, etc.) and a Flash button that unlocks
+  only when the watch and firmware are both ready.
+- Device pickers on the UART Terminal and Device Inspector pages are populated
+  from scans and accept friendly "Name — address" entries or raw addresses.
+- UART Terminal: connection status badge, Connect/Disconnect state, transcript
+  with TX/RX colours, disabled Send until connected, Ctrl-C quick button, live
+  hex-mode toggle, and advanced UUID options collapsed behind a checkbox.
+- Device Inspector: hierarchical GATT tree (services → characteristics), UUID
+  filter, Copy Selected UUID, status badge and summary card.
+- Firmware Tools: friendly family hints, formatted inspection report, status
+  badge, prebuilt picker and "Use in Flash Watch →" hand-off.
+- Settings: human-readable labels/descriptions, proper checkboxes/comboboxes,
+  saved status message, Reset Defaults, Run Diagnostics with pass/warn/fail
+  badge, plus dark/light palette selection (applied on restart).
+- Styled scrollbars/checkbuttons to match the theme; light theme palette added.
+
+## 0.2.0 — UI, GUI, platform & protocol overhaul
 ## 0.2.0 — UI, GUI, platform & protocol overhaul
 
 ### Added
