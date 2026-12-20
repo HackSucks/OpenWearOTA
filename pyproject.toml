@@ -1,32 +1,65 @@
 [build-system]
-requires      = ["setuptools>=61.0.0", "wheel"]
+requires      = ["setuptools>=77.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name        = "openwearota"
-version     = "0.0.1a2"
+dynamic     = ["version"]
 description = "Re-purpose e-waste smartwatches via OTA firmware updates"
 readme      = "README.md"
-license     = { text = "GPL-3.0-or-later" }
+license     = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
-keywords = ["ble", "bluetooth", "ota", "dfu", "smartwatch", "firmware", "reverse-engineering"]
+authors     = [{ name = "HackSucks" }]
+keywords    = ["ble", "bluetooth", "ota", "dfu", "smartwatch", "firmware", "reverse-engineering", "gui"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
+    "Environment :: X11 Applications",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: System :: Hardware",
     "Topic :: Software Development :: Embedded Systems",
+    "Topic :: Utilities",
 ]
 
 dependencies = [
     "bleak>=0.21",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "build",
+    "twine",
+]
+
+[project.urls]
+Homepage = "https://github.com/HackSucks/OpenWearOTA"
+Source = "https://github.com/HackSucks/OpenWearOTA"
+Issues = "https://github.com/HackSucks/OpenWearOTA/issues"
+Documentation = "https://github.com/HackSucks/OpenWearOTA/blob/main/DOCUMENTATION.md"
+
 [project.scripts]
 openwearota = "openwearota.cli:main"
+openwearota-gui = "openwearota.gui:launch_gui"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["openwearota*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "openwearota.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]

@@ -1,8 +1,14 @@
 from __future__ import annotations
+
 import asyncio
 import math
 from pathlib import Path
+from typing import Callable, Optional
+
+from ..ble import effective_mtu, write_char
 from ..crc import telink_crc16
+from ..firmware import FirmwareError, read_firmware_bytes
+from ..reporter import Reporter
 
 CHAR_OTA = "00010203-0405-0607-0809-0a0b0c0d2b12"
 CHAR_VERSION = "0000ffd4-0000-1000-8000-00805f9b34fb"
@@ -23,23 +29,20 @@ def build_telink_packet(index: int, chunk: bytes) -> bytes:
     pkt = bytearray([0xFF] * 20)
     pkt[0] = index & 0xFF
     pkt[1] = (index >> 8) & 0xFF
-    pkt[2:2+len(chunk)] = chunk
+    payload = chunk[:16]
+    pkt[2:2 + len(payload)] = payload
     crc = telink_crc16(bytes(pkt[0:18]))
     pkt[18] = crc & 0xFF
     pkt[19] = (crc >> 8) & 0xFF
     return bytes(pkt)
 
 
-async def identify_telink_chip(client) -> str | None:
-    """
-    Reads the version characteristic to identify the specific Telink chipset model.
-    Extracts 4 bytes starting from index 2, matching FitPro's OtaPacketParser logic.
-    """
+async def identify_telink_chip(client) -> Optional[str]:
+    """Read the Telink version characteristic (bytes 2..5 hold the model/version)."""
     try:
         data = await client.read_gatt_char(CHAR_VERSION)
         if len(data) >= 6:
-            chip_id = data[2:6]
-            return chip_id.hex().upper()
+            return bytes(data[2:6]).hex().upper()
     except Exception:
         pass
     return None
@@ -53,45 +56,105 @@ def build_telink_end_packet(next_index: int) -> bytes:
     return body + bytes([crc & 0xFF, (crc >> 8) & 0xFF])
 
 
-async def run_telink_upgrade(client, firmware_path: Path, pace_ms=8, verbose=False) -> bool:
-    firmware = firmware_path.read_bytes()
-    print(f"[*] Firmware version bytes: {firmware[2:6].hex()}")
+def _status_name(status: int) -> str:
+    return STATUS_NAMES.get(status, f"Unknown 0x{status:02X}")
 
-    notif_queue: asyncio.Queue[bytes] = asyncio.Queue()
+
+async def run_telink_upgrade(
+    client,
+    firmware_path: Path,
+    pace_ms: int = 8,
+    verbose: bool = False,
+    *,
+    progress: Optional[Callable[[int, int], None]] = None,
+    log: Optional[Callable[[str], None]] = None,
+    timeout: float = 300.0,
+) -> bool:
+    rep = Reporter(log=log, progress=progress, verbose=verbose)
+    try:
+        firmware = read_firmware_bytes(Path(firmware_path))
+    except FirmwareError as exc:
+        rep.error(str(exc))
+        return False
+    if not firmware:
+        rep.error("Firmware image is empty.")
+        return False
+    if len(firmware) >= 6:
+        rep.info(f"Firmware version bytes: {firmware[2:6].hex().upper()}")
+    else:
+        rep.warn("Firmware is shorter than 6 bytes; version check is unavailable.")
+
+    queue: asyncio.Queue[int] = asyncio.Queue()
 
     def _handler(_sender, data):
-        notif_queue.put_nowait(bytes(data))
+        raw = bytes(data)
+        if raw:
+            queue.put_nowait(raw[0])
 
-    await client.start_notify(CHAR_OTA, _handler)
-    total_chunks = math.ceil(len(firmware) / 16)
-    pace = pace_ms / 1000.0
-
-    print(f"[*] Sending {total_chunks} packets...")
-    for idx in range(total_chunks):
-        chunk = firmware[idx*16:(idx+1)*16]
-        await client.write_gatt_char(CHAR_OTA, build_telink_packet(idx, chunk), response=False)
-        if pace > 0:
-            await asyncio.sleep(pace)
-        print(f"\r[*] Progress: {100*(idx+1)//total_chunks:3d}%  ({idx+1}/{total_chunks})", end="", flush=True)
-
-    print()
-    print("[*] Sending end sentinel...")
-    await client.write_gatt_char(CHAR_OTA, build_telink_end_packet(total_chunks), response=False)
-
-    print("[*] Waiting for status (up to 5 min)...")
+    started = False
     try:
-        raw = await asyncio.wait_for(notif_queue.get(), timeout=300.0)
-    except asyncio.TimeoutError:
-        await client.stop_notify(CHAR_OTA)
-        print("[!] Timed out waiting for status.")
+        await client.start_notify(CHAR_OTA, _handler)
+        started = True
+        total_chunks = math.ceil(len(firmware) / 16)
+        pace = max(0, int(pace_ms)) / 1000.0
+        rep.info(f"Sending {total_chunks} packets...")
+        for idx in range(total_chunks):
+            chunk = firmware[idx * 16:(idx + 1) * 16]
+            await write_char(
+                client, CHAR_OTA, build_telink_packet(idx, chunk), response=False
+            )
+            # Surface any status notifications that arrived mid-transfer.
+            while not queue.empty():
+                status = queue.get_nowait()
+                if status >= 16 or status == 2:
+                    rep.error(f"OTA FAILED mid-transfer — {_status_name(status)}")
+                    return False
+                rep.detail(f"Status during transfer: {_status_name(status)}")
+            if pace > 0:
+                await asyncio.sleep(pace)
+            else:
+                await asyncio.sleep(0)
+            rep.progress(idx + 1, total_chunks)
+
+        rep.info("Sending end sentinel...")
+        await write_char(
+            client, CHAR_OTA, build_telink_end_packet(total_chunks), response=False
+        )
+
+        rep.info(f"Waiting for status (up to {timeout:.0f}s)...")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                rep.error("Timed out waiting for status.")
+                return False
+            try:
+                status = await asyncio.wait_for(queue.get(), timeout=remaining)
+            except asyncio.TimeoutError:
+                rep.error("Timed out waiting for status.")
+                return False
+            name = _status_name(status)
+            if status in (0, 5):
+                rep.success(f"Status: {name}")
+                return True
+            if status in (1, 4):
+                rep.detail(f"Status: {name} — still waiting...")
+                continue
+            if status == 2:
+                rep.error(f"OTA FAILED — {name}")
+                return False
+            if status >= 16:
+                rep.error(f"OTA FAILED — {name}")
+                return False
+            rep.error(f"OTA FAILED — {name}")
+            return False
+    except Exception as exc:
+        rep.error(f"Telink OTA error: {exc}")
         return False
-
-    await client.stop_notify(CHAR_OTA)
-    status = raw[0] if raw else 0xFF
-    name   = STATUS_NAMES.get(status, f"Unknown 0x{status:02X}")
-
-    if status < 16:
-        print(f"[✓] Status: {name}")
-        return True
-    print(f"[!] OTA FAILED — {name}")
-    return False
+    finally:
+        if started:
+            try:
+                await client.stop_notify(CHAR_OTA)
+            except Exception:
+                pass

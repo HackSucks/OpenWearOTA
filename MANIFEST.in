@@ -1,0 +1,6 @@
+include README.md
+include DOCUMENTATION.md
+include CHANGELOG.md
+include LICENSE
+include prebuilts/PREBUILTS.md
+recursive-include tests *.py

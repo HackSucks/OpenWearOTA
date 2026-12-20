@@ -44,9 +44,11 @@ client to use. OpenWearOTA does the same thing.
 > simultaneously (FF02 + FF03 + FF04) → PhyPlus §4 driver; FF03‑only or
 > FF02+FF03 → SHB app‑mode §1.
 
-OpenWearOTA's auto‑detect logic (see `openwearota/detect.py`) is exactly the same as
-FitPro's: connect, discover services, compare the discovered service UUIDs against the
-fingerprint table above, then hand off to the matching driver.
+OpenWearOTA's auto‑detect logic (see `openwearota/detect.py`) mirrors FitPro's:
+connect, discover services, compare the discovered service UUIDs against the
+fingerprint table above, then inspect the characteristic UUIDs (`resolve_device`) to
+distinguish SHB app mode from PhyPlus/SHB OTA mode and SLB upgrade mode before handing
+off to the matching driver.  Unknown devices get a full GATT dump in the CLI/GUI.
 
 ---
 
@@ -728,7 +730,7 @@ resumes automatically rather than always restarting.
 ### 4.5 `GetTargetInfo` (opcode 3) — chip/product identification
 
 This is the single richest identification response across all five protocols, and is
-what OpenWearOTA's `--detect`/auto‑detect path leans on most heavily once it has
+what OpenWearOTA's `detect` command / auto‑detect path leans on most heavily once it has
 confirmed the JieLi GATT fingerprint. The response (`TargetInfoResponse`) includes,
 among other things:
 
@@ -929,15 +931,16 @@ by filename prefix:
 | `patch_*.bin` | patch/delta image |
 | `user_*.bin` | user data partition |
 
-OpenWearOTA's OnMicro path accepts either a raw `.bin` (treated as `app`) or such a zip
-(in which case it offers the user a choice of which slot(s) to flash) — actually
-transferring those bytes uses the same TX data channel framing as the rest of FitPro's
-GATT writes (chunked to MTU, written without response), but again: the precise
-ACK/retry handshake around each chunk is the part not fully recovered from this
-decompile. **Treat OnMicro support as "detect + best‑effort transfer" rather than a
-fully verified implementation**, and prefer capturing a real transfer with FitPro
-against a known OnMicro watch (Wireshark over an Android Bluetooth HCI snoop log is the
-easiest way) if you need this path to be reliable.
+OpenWearOTA's OnMicro path accepts either a raw `.bin` (treated as `app`) or such a zip,
+parses the slot files (`app`/`cfg`/`patch`/`user`), queries chip info over the ISP
+channel and sends the selected slot on the TX data channel (chunked to MTU, written
+without response).  The precise ACK/retry handshake around each chunk is not yet
+recovered from this decompile, so the driver intentionally reports the transfer as
+**unverified** (returns failure) even after streaming. **Treat OnMicro support as
+"detect + package parsing + unverified streaming" rather than a fully verified
+implementation**, and prefer capturing a real transfer with FitPro against a known
+OnMicro watch (Wireshark over an Android Bluetooth HCI snoop log is the easiest way)
+if you need this path to be reliable.
 
 ---
 
@@ -1061,10 +1064,11 @@ The default AES-256 key embedded in the SDK source is (hex):
 1F 67 63 DF 80 7A 7E 70  96 0D 4C D3 11 8E 60 1A
 ```
 This is a **default key** from Realsil's own SDK — production devices may use a
-different per-product key provisioned at manufacture.  OpenWearOTA currently sends the
-*plaintext* (unencrypted) payload, which will work on devices that have AES disabled
-or that use the default key.  If your device requires AES, the encrypted bytes must be
-computed externally and passed in.
+different per-product key provisioned at manufacture.  OpenWearOTA encrypts the
+16-byte START_DFU metadata with this default AES-256 key by default (pure-Python AES
+implementation, no extra dependency), and falls back to plaintext when
+`--realsil-plaintext` is passed or when the Python API is given `aes_key=None`.  For a
+per-product key, pass `aes_key=...` to `run_realsil_upgrade()`.
 
 ### 7.6 DFU status codes (byte[2] of all notifications)
 
@@ -1109,9 +1113,9 @@ computed externally and passed in.
 streaming offset reaches exactly 104,000 bytes (`BIG_IMAGE_SPECIAL_POINT`), the SDK
 *skips ahead* to byte offset 143,372 (140 KB − 12-byte header) and resumes streaming
 from there.  This is an apparent workaround for a chip-side flash layout constraint
-where bytes 104,000–143,372 are reserved/remapped.  OpenWearOTA does not currently
-implement this skip — if you have a >100 KB firmware image that fails mid-transfer,
-this may be the cause.
+where bytes 104,000–143,372 are reserved/remapped.  OpenWearOTA implements this skip
+by default for images whose body exceeds 143,372 bytes; pass `--no-big-image-skip`
+(or `big_image_skip=False`) if a specific firmware revision does not need it.
 
 ---
 
@@ -1158,7 +1162,8 @@ diagnosed (and, ideally, reported back so this table can grow).
 
 Within the `shb_slb` family specifically, a **second** detection pass (§1.2) is needed
 to disambiguate SHB‑app / SHB‑OTA / SLB‑upgrade mode, since which characteristics are
-present (not just which service) determines the mode.
+present (not just which service) determines the mode.  `resolve_device()` performs
+this pass and routes SHB_OTA to the PhyPlus driver.
 
 ---
 
